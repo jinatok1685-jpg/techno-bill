@@ -41,7 +41,7 @@ st.markdown("""
     .st-key-shoplist .stButton > button { height: auto; min-height: 3.3em; padding: 6px 4px; line-height: 1.25; }
     .st-key-shoplist .stButton p { white-space: normal; word-break: keep-all; }
     .st-key-menu .stButton > button { height: 2.4em; padding: 0 4px; }
-    .st-key-menu .stButton p { font-size: 0.85em; white-space: nowrap; }
+    .st-key-menu .stButton p { font-size: 0.85em; white-space: nowrap; } [class*="st-key-photos_"] { max-width: 640px; } [class*="st-key-photos_"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 6px !important; } [class*="st-key-photos_"] [data-testid="stHorizontalBlock"] > div { min-width: 0 !important; width: auto !important; flex: 1 1 0 !important; }
     .stButton > button:hover {
         border-color: #3b82f6;
         color: #3b82f6;
@@ -490,12 +490,12 @@ if page == "photo":
     else:
         for idx, post in enumerate(posts):
             with st.container():
-                st.markdown(f"#### 📌 [{post['shop']}] {post['title']}")
+                st.markdown(f"**📌 [{post['shop']}] {post['title']}**")
                 st.caption(f"작성일시: {post['date']} | 점포: {post['shop']}")
 
                 paths = post.get("image_paths") or ([post["image_path"]] if post.get("image_path") else [])
                 if paths:
-                    img_cols = st.columns(min(len(paths), 2))
+                    img_cols = st.container(key=f"photos_{idx}").columns(4)
                     for i, pth in enumerate(paths):
                         with img_cols[i % len(img_cols)]:
                             try:
@@ -508,7 +508,7 @@ if page == "photo":
                                 st.warning("이미지를 불러오는 중 오류가 발생했습니다.")
                 elif post.get("image_bytes"):
                     try:
-                        st.image(bytes.fromhex(post["image_bytes"]), width=350)
+                        st.image(bytes.fromhex(post["image_bytes"]), width=150)
                     except Exception:
                         st.warning("이미지를 불러오는 중 오류가 발생했습니다.")
 
