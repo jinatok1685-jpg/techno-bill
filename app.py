@@ -244,7 +244,7 @@ def calc_fee(shop_name, use_elec, use_water, n):
     base_elevator = 70000 / n
     elevator_fee = base_elevator + 50000 if is_jump else base_elevator
     taedong_fee = 370000 / n
-    repair_reserve = 10000
+    repair_reserve = 30000
     daehan_elec_fee = 231000 / n
 
     fixed_sum = elevator_fee + taedong_fee + repair_reserve + daehan_elec_fee
@@ -435,7 +435,7 @@ if page == "fee":
             with st.expander("계산식 보기"):
                 st.write(f"- 전기세: 사용량 {use_elec:,.1f}kWh × 140원 + 공용전기 75,000원 + 기본전기 {f['base_elec_share']:,.0f}원")
                 st.write(f"- 수도세: 사용량 {use_water:,.1f}톤 × 3,000원 + 공용수도 13,000원")
-                st.write(f"- 엘리베이터 70,000원 ÷ {n}{jump_text} · 태동환경 370,000원 ÷ {n} · 대한전기 231,000원 ÷ {n} · 수선예비비 10,000원")
+                st.write(f"- 엘리베이터 70,000원 ÷ {n}{jump_text} · 태동환경 370,000원 ÷ {n} · 대한전기 231,000원 ÷ {n} · 수선예비비 30,000원")
 
 if page == "photo":
     st.subheader(f"📷 {db['config']['month']} 계량기 증빙 사진 게시판")
