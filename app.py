@@ -64,7 +64,9 @@ DEFAULT_CONFIG = {
     "month": "10월",
     "n_shops": 6,
     "account": "관리자 설정에서 입금 계좌를 입력해주세요",
-    "admin_password": "1234"
+    "admin_password": "1234",
+    "elec_bill": 0,
+    "water_bill": 0
 }
 
 
@@ -231,14 +233,41 @@ def missing_shops(shops):
     return out
 
 
-# ───────────── 요금 계산 (한 곳에서만) ─────────────
-def calc_fee(shop_name, use_elec, use_water, n):
-    base_elec_share = 750000 / n
-    public_elec_fee = 75000
-    indiv_elec_fee = (use_elec * 140.0) + public_elec_fee + base_elec_share
+def usage_totals(shops):
+    """이번 달 6곳 사용량 합. 아직 안 넣은 가게는 지난달 사용량(없으면 입력한 가게 평균)으로 셈"""
+    ue, uw, miss = {}, {}, []
+    for s, v in shops.items():
+        ce, cw = v.get("당월전기", 0.0), v.get("당월수도", 0.0)
+        if ce > 0 and cw > 0 and ce >= v["전월전기"] and cw >= v["전월수도"]:
+            ue[s], uw[s] = ce - v["전월전기"], cw - v["전월수도"]
+        else:
+            miss.append(s)
+    avg_e = sum(ue.values()) / len(ue) if ue else 0.0
+    avg_w = sum(uw.values()) / len(uw) if uw else 0.0
+    for s in miss:
+        ue[s] = shops[s].get("지난사용전기", avg_e)
+        uw[s] = shops[s].get("지난사용수도", avg_w)
+    return sum(ue.values()), sum(uw.values()), len(miss) == 0
 
-    public_water_fee = 13000
-    indiv_water_fee = (use_water * 3000.0) + public_water_fee
+
+# ───────────── 요금 계산 (한 곳에서만) ─────────────
+def calc_fee(shop_name, use_elec, use_water, n, cfg=None, tot_e=0.0, tot_w=0.0):
+    cfg = cfg or {}
+    elec_bill = float(cfg.get("elec_bill", 0) or 0)
+    water_bill = float(cfg.get("water_bill", 0) or 0)
+
+    if elec_bill > 0:
+        # 한전 청구액 - 6곳 사용분(×140원) = 공용분 → 6곳이 똑같이 나눔
+        common_elec = (elec_bill - tot_e * 140.0) / n
+    else:
+        common_elec = 75000 + 750000 / n
+    indiv_elec_fee = (use_elec * 140.0) + common_elec
+
+    if water_bill > 0:
+        common_water = (water_bill - tot_w * 3000.0) / n
+    else:
+        common_water = 13000
+    indiv_water_fee = (use_water * 3000.0) + common_water
 
     is_jump = "점핑" in shop_name
     base_elevator = 70000 / n
@@ -249,7 +278,10 @@ def calc_fee(shop_name, use_elec, use_water, n):
 
     fixed_sum = elevator_fee + taedong_fee + repair_reserve + daehan_elec_fee
     return {
-        "base_elec_share": base_elec_share,
+        "common_elec": common_elec,
+        "common_water": common_water,
+        "elec_bill": elec_bill,
+        "water_bill": water_bill,
         "indiv_elec_fee": indiv_elec_fee,
         "indiv_water_fee": indiv_water_fee,
         "elevator_fee": elevator_fee,
@@ -405,7 +437,8 @@ if page == "fee":
             curr_water = st.session_state.water_val
             use_elec = round(curr_elec - prev_e, 1)
             use_water = round(curr_water - prev_w, 1)
-            f = calc_fee(selected_shop, use_elec, use_water, n)
+            tot_e, tot_w, all_in = usage_totals(shops)
+            f = calc_fee(selected_shop, use_elec, use_water, n, cfg, tot_e, tot_w)
             jump_text = " (점핑 +50,000원)" if f["is_jump"] else ""
 
             rows = [
@@ -431,10 +464,20 @@ if page == "fee":
             </div>
             <div style="margin-top:6px; font-size:0.95em;">{rows_html}</div>
             """, unsafe_allow_html=True)
+            if not all_in and (f["elec_bill"] > 0 or f["water_bill"] > 0):
+                st.caption("※ 공용분은 모든 가게가 입력하면 확정됩니다.")
 
             with st.expander("계산식 보기"):
-                st.write(f"- 전기세: 사용량 {use_elec:,.1f}kWh × 140원 + 공용전기 75,000원 + 기본전기 {f['base_elec_share']:,.0f}원")
-                st.write(f"- 수도세: 사용량 {use_water:,.1f}톤 × 3,000원 + 공용수도 13,000원")
+                if f["elec_bill"] > 0:
+                    st.write(f"- 전기세: 사용량 {use_elec:,.1f}kWh × 140원 + 공용전기 {f['common_elec']:,.0f}원")
+                    st.write(f"  (공용전기 = 한전 청구 {f['elec_bill']:,.0f}원 − 6곳 사용 {tot_e:,.1f}kWh × 140원, ÷ {n})")
+                else:
+                    st.write(f"- 전기세: 사용량 {use_elec:,.1f}kWh × 140원 + 공용전기 {f['common_elec']:,.0f}원")
+                if f["water_bill"] > 0:
+                    st.write(f"- 수도세: 사용량 {use_water:,.1f}톤 × 3,000원 + 공용수도 {f['common_water']:,.0f}원")
+                    st.write(f"  (공용수도 = 수도 청구 {f['water_bill']:,.0f}원 − 6곳 사용 {tot_w:,.1f}톤 × 3,000원, ÷ {n})")
+                else:
+                    st.write(f"- 수도세: 사용량 {use_water:,.1f}톤 × 3,000원 + 공용수도 {f['common_water']:,.0f}원")
                 st.write(f"- 엘리베이터 70,000원 ÷ {n}{jump_text} · 태동환경 370,000원 ÷ {n} · 대한전기 231,000원 ÷ {n} · 수선예비비 30,000원")
 
 if page == "photo":
@@ -562,16 +605,20 @@ if page == "admin":
 
         st.markdown("---")
         st.markdown("### 1. 기본 설정 (정산 월, 계좌 및 비밀번호)")
-        m = st.text_input("정산 월", value=cfg["month"], key="cfg_month_input")
-        n_s = st.number_input("점포 수 (n)", value=int(cfg["n_shops"]), min_value=1, key="cfg_n_input")
-        acc = st.text_input("입금 계좌 안내", value=cfg["account"], key="cfg_acc_input")
+        m = st.text_input("정산 월", value=cfg["month"], key=f"cfg_month_input_{cfg['month']}")
+        n_s = st.number_input("점포 수 (n)", value=int(cfg["n_shops"]), min_value=1, key=f"cfg_n_input_{cfg['month']}")
+        acc = st.text_input("입금 계좌 안내", value=cfg["account"], key=f"cfg_acc_input_{cfg['month']}")
         new_pw = st.text_input("새 관리자 비밀번호 변경 (변경시에만 입력)", type="password", key="cfg_new_pw")
+        eb = st.number_input("이번 달 한전 전기 청구액 (원)", value=int(cfg.get("elec_bill", 0) or 0), min_value=0, step=1000, key=f"cfg_elec_bill_{cfg['month']}")
+        wb = st.number_input("이번 달 수도 청구액 (원)", value=int(cfg.get("water_bill", 0) or 0), min_value=0, step=1000, key=f"cfg_water_bill_{cfg['month']}")
 
         if st.button("기본 설정 저장하기", key="save_cfg_btn"):
-            def _set_cfg(d, m=m, n_s=n_s, acc=acc, new_pw=new_pw):
+            def _set_cfg(d, m=m, n_s=n_s, acc=acc, new_pw=new_pw, eb=eb, wb=wb):
                 d["config"]["month"] = m
                 d["config"]["n_shops"] = int(n_s)
                 d["config"]["account"] = acc
+                d["config"]["elec_bill"] = int(eb)
+                d["config"]["water_bill"] = int(wb)
                 if new_pw.strip() != "":
                     d["config"]["admin_password"] = new_pw
             try:
@@ -588,6 +635,8 @@ if page == "admin":
 
         new_prev = {}
         summary_data = []
+        tot_e, tot_w, all_in = usage_totals(shops)
+        sum_elec = sum_water = 0.0
 
         for shop_name, vals in shops.items():
             st.markdown(f"**📌 {shop_name}**")
@@ -607,7 +656,10 @@ if page == "admin":
             u_w = round(c_w - pw, 1) if c_w > 0 else 0.0
 
             if c_e > 0 and u_e >= 0 and c_w > 0 and u_w >= 0:
-                fee_str = f"{calc_fee(shop_name, u_e, u_w, n)['total']:,.0f} 원"
+                ff = calc_fee(shop_name, u_e, u_w, n, cfg, tot_e, tot_w)
+                sum_elec += ff["indiv_elec_fee"]
+                sum_water += ff["indiv_water_fee"]
+                fee_str = f"{ff['total']:,.0f} 원"
             else:
                 fee_str = "미입력 또는 계산 전"
 
@@ -639,6 +691,11 @@ if page == "admin":
         st.markdown("### 📋 당월 입력 및 요금 요약 표")
         df_summary = pd.DataFrame(summary_data)
         st.dataframe(df_summary, use_container_width=True, hide_index=True)
+        if all_in:
+            eb0 = float(cfg.get("elec_bill", 0) or 0)
+            wb0 = float(cfg.get("water_bill", 0) or 0)
+            st.markdown(f"- 걷는 전기세 합: **{sum_elec:,.0f}원**" + (f" / 한전 청구 {eb0:,.0f}원 (차이 {round(sum_elec - eb0):+,}원)" if eb0 > 0 else " (한전 청구액 미입력)"))
+            st.markdown(f"- 걷는 수도세 합: **{sum_water:,.0f}원**" + (f" / 수도 청구 {wb0:,.0f}원 (차이 {round(sum_water - wb0):+,}원)" if wb0 > 0 else " (수도 청구액 미입력)"))
 
         csv_data = df_summary.to_csv(index=False).encode('utf-8-sig')
         st.download_button(
@@ -672,11 +729,15 @@ if page == "admin":
                     if miss:
                         raise RuntimeError("미입력 점포가 있습니다: " + ", ".join(miss))
                     for v in d["shops"].values():
+                        v["지난사용전기"] = v["당월전기"] - v["전월전기"]
+                        v["지난사용수도"] = v["당월수도"] - v["전월수도"]
                         v["전월전기"] = v["당월전기"]
                         v["전월수도"] = v["당월수도"]
                         v["당월전기"] = 0.0
                         v["당월수도"] = 0.0
                     d["config"]["month"] = nxt
+                    d["config"]["elec_bill"] = 0
+                    d["config"]["water_bill"] = 0
                 try:
                     with st.spinner("마감 중..."):
                         save_file(f"archive/{datetime.now():%Y%m%d_%H%M%S}_{cur_month}_정산.csv",
@@ -686,7 +747,7 @@ if page == "admin":
                     st.error(f"마감하지 못했습니다. ({e})")
                 else:
                     for k in list(st.session_state.keys()):
-                        if k.startswith("adm_pe_") or k.startswith("adm_pw_") or k == "close_confirm":
+                        if k.startswith("adm_pe_") or k.startswith("adm_pw_") or k.startswith("cfg_") or k == "close_confirm":
                             del st.session_state[k]
                     st.session_state.admin_flash = f"{cur_month} 정산을 마감했습니다. 이제 {nxt} 입력을 받습니다."
                     st.rerun()
